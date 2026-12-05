@@ -5,4 +5,5 @@ if (!process.env.JWT_SECRET && !process.env.JWT_SECRET_FILE) {
   process.exit(1);
 }
 
-createApp().listen(3000, () => console.log("API on port 3000"));
+const port = process.env.PORT || 3000;
+createApp().listen(port, () => console.log(`API on port ${port}`));
