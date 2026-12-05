@@ -74,6 +74,12 @@ jobs:
           name: zap-report
           path: zap-out/zap-report.xml
 
+      - name: Summarise ZAP alerts
+        if: always()
+        run: |
+          echo "## ZAP baseline alerts" >> "$GITHUB_STEP_SUMMARY"
+          grep -oE '<(name|riskdesc)>[^<]+' zap-out/zap-report.xml | sed -E 's/^<name>/\n- /; s/^<riskdesc>/  - risk: /' >> "$GITHUB_STEP_SUMMARY" || true
+
       - name: Fail build on high-severity alerts
         run: |
           if grep -q "<riskcode>3</riskcode>" zap-out/zap-report.xml; then
@@ -85,3 +91,50 @@ jobs:
       - name: Stop lab
         if: always()
         run: docker compose down
+
+  publish-and-deploy:
+    name: Publish image and deploy
+    needs: [unit-tests, static-analysis, zap-baseline]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RENDER_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      LIVE_URL: ${{ vars.LIVE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image to GitHub Packages
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ghcr.io/muhammadbilalll380/docnow-api-deployment:latest
+            ghcr.io/muhammadbilalll380/docnow-api-deployment:${{ github.sha }}
+
+      - name: Trigger Render deploy
+        if: env.RENDER_HOOK != ''
+        run: curl -fsS -X POST "$RENDER_HOOK"
+
+      - name: Verify live HTTPS health check
+        if: env.LIVE_URL != ''
+        run: |
+          sleep 30
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "$LIVE_URL/health" || true)
+            echo "attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "Live health check failed"
+          exit 1
