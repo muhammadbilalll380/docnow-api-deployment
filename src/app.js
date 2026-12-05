@@ -5,6 +5,7 @@ const { createRateLimiter } = require("./rateLimiter");
 
 function createApp({ rateLimit = 20 } = {}) {
   const app = express();
+  app.set("trust proxy", 1);  
 
   // Public health check (used by CI to wait for the lab API)
   app.get("/health", (req, res) => res.json({ status: "ok" }));
